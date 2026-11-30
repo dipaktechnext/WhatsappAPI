@@ -1,4 +1,26 @@
 /**
+ * Resolve frontend API paths against the separated production backend.
+ * VITE_API_BASE_URL can override the base for local or custom deployments.
+ */
+export const API_BASE_URL =
+  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() ||
+  (typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+    ? ''
+    : 'https://whatsappapi-api.onrender.com/api');
+
+export function resolveApiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  if (!API_BASE_URL) return path;
+
+  let base = API_BASE_URL.replace(/\/+$/, '');
+  if (base.toLowerCase().endsWith('/api') && path.startsWith('/api/')) {
+    base = base.slice(0, -4);
+  }
+  return `${base}${path}`;
+}
+
+/**
  * Safe JSON fetch utility that handles HTML proxy pages during server restarts
  * or non-JSON responses gracefully without throwing unhandled SyntaxErrors.
  */
@@ -7,7 +29,7 @@ export async function safeFetchJson<T = any>(
   options?: RequestInit
 ): Promise<{ ok: boolean; status: number; data: T | null; isHtmlFallback?: boolean }> {
   try {
-    const res = await fetch(url, options);
+    const res = await fetch(resolveApiUrl(url), options);
     const contentType = res.headers.get('content-type') || '';
 
     if (!contentType.includes('application/json')) {

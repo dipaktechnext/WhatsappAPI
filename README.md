@@ -16,7 +16,7 @@ View your app in AI Studio: https://ai.studio/apps/7b641fb5-c3d0-4cf2-84cd-93cef
 1. Install dependencies:
    `npm install`
 2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
+3. Run the integrated frontend and backend:
    `npm run dev`
 
 ## WhatsApp message API

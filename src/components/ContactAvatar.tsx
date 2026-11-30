@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Users, User } from 'lucide-react';
+import { resolveApiUrl } from '../utils/api';
 
 interface ContactAvatarProps {
   jid?: string;
@@ -60,9 +61,11 @@ export const ContactAvatar: React.FC<ContactAvatarProps> = ({
   // Resolve real avatar source: explicit server-cached URL or live backend proxy endpoint
   const resolvedSrc =
     avatarUrl && !avatarUrl.includes('images.unsplash.com')
-      ? avatarUrl
+      ? avatarUrl.startsWith('/api/')
+        ? resolveApiUrl(avatarUrl)
+        : avatarUrl
       : jid && isConnected && !jid.startsWith('chat_')
-      ? `/api/avatar/${encodeURIComponent(jid)}`
+      ? resolveApiUrl(`/api/avatar/${encodeURIComponent(jid)}`)
       : '';
 
   useEffect(() => {

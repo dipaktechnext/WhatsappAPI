@@ -13,7 +13,7 @@ import {
   UserRound,
   Video,
 } from 'lucide-react';
-import { safeFetchJson } from '../utils/api';
+import { safeFetchJson, resolveApiUrl } from '../utils/api';
 import { Conversation } from '../types/whatsapp';
 
 interface ApiTokenInfo {
@@ -176,7 +176,7 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
     }
 
     try {
-      const response = await fetch('/api/v1/messages/send', {
+      const response = await fetch(resolveApiUrl('/api/v1/messages/send'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -215,7 +215,7 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
     (messageType !== 'location' || (latitude.trim() !== '' && longitude.trim() !== '')) &&
     (messageType !== 'contact' || (Boolean(contactName.trim()) && Boolean(contactPhone.trim())));
 
-  const apiExample = `curl -X POST "${window.location.origin}/api/v1/messages/send" \\
+  const apiExample = `curl -X POST "${resolveApiUrl('/api/v1/messages/send')}" \\
   -H "Authorization: Bearer YOUR_API_TOKEN" \\
   -H "Content-Type: application/json" \\
   -d '{
