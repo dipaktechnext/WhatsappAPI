@@ -1,0 +1,6 @@
+{
+  "name": "WhatsApp Sync & Keyword Auto-Responder",
+  "description": "Multi-device WhatsApp chat synchronization displaying real contact phone numbers, live profile pictures, keyword-based auto-replies, and customizable fallback responses.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
