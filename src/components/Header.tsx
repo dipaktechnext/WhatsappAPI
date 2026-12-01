@@ -164,6 +164,16 @@ export const Header: React.FC<HeaderProps> = ({
 
             <button
               type="button"
+              onClick={onOpenQR}
+              className="px-3 py-1.5 text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Switch to another tenant session"
+            >
+              <QrCode className="w-3.5 h-3.5" />
+              <span>Switch Session</span>
+            </button>
+
+            <button
+              type="button"
               onClick={onDisconnect}
               className="px-3.5 py-1.5 text-xs font-semibold bg-slate-800 hover:bg-red-950/80 text-slate-200 hover:text-red-200 border border-slate-700 hover:border-red-800 rounded-lg flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               title="Disconnect WhatsApp session"

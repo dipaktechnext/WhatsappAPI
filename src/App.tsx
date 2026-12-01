@@ -8,7 +8,7 @@ import { AISettingsModal } from './components/AISettingsModal';
 import { ApiAccessPage } from './components/ApiAccessPage';
 import { AccountSession, AIAutoReplyConfig, Conversation } from './types/whatsapp';
 import { INITIAL_AI_CONFIG } from './utils/defaultData';
-import { safeFetchJson } from './utils/api';
+import { getTenantApiSession, safeFetchJson } from './utils/api';
 
 export default function App() {
   const [account, setAccount] = useState<AccountSession | null>(null);
@@ -25,10 +25,18 @@ export default function App() {
   const [isAISettingsModalOpen, setIsAISettingsModalOpen] = useState(false);
 
   const refreshAppData = useCallback(async () => {
+    const sessionAtStart = getTenantApiSession();
     const [statusResult, convResult] = await Promise.all([
-      safeFetchJson('/api/status'),
-      safeFetchJson('/api/conversations'),
+      safeFetchJson('/api/status', undefined, sessionAtStart || undefined),
+      safeFetchJson('/api/conversations', undefined, sessionAtStart || undefined),
     ]);
+    const sessionAtEnd = getTenantApiSession();
+    if (
+      sessionAtStart?.tenantId !== sessionAtEnd?.tenantId ||
+      sessionAtStart?.apiToken !== sessionAtEnd?.apiToken
+    ) {
+      return;
+    }
 
     const statusData = statusResult.data;
     const convData = convResult.data;
@@ -192,7 +200,7 @@ export default function App() {
       <QRConnectionModal
         isOpen={isQRModalOpen}
         onClose={() => setIsQRModalOpen(false)}
-        isConnected={isConnected}
+        onSessionChange={refreshAppData}
         onPairSuccess={refreshAppData}
       />
 

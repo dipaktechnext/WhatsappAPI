@@ -9,9 +9,14 @@ import {
   Phone,
   Copy,
   Check,
-  AlertCircle,
 } from 'lucide-react';
-import { resolveApiUrl, safeFetchJson } from '../utils/api';
+import {
+  apiFetch,
+  getTenantApiSession,
+  safeFetchJson,
+  setTenantApiSession,
+  TenantApiSession,
+} from '../utils/api';
 
 interface QRConnectionStatus {
   isConnected: boolean;
@@ -24,14 +29,14 @@ interface QRConnectionStatus {
 interface QRConnectionModalProps {
   isOpen: boolean;
   onClose: () => void;
-  isConnected: boolean;
+  onSessionChange: () => Promise<void>;
   onPairSuccess: () => void;
 }
 
 export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
   isOpen,
   onClose,
-  isConnected,
+  onSessionChange,
   onPairSuccess,
 }) => {
   const [tab, setTab] = useState<'qr' | 'code'>('qr');
@@ -44,6 +49,10 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
   const [pairingError, setPairingError] = useState<string | null>(null);
   const [hasCopiedCode, setHasCopiedCode] = useState<boolean>(false);
   const [isRefreshingQR, setIsRefreshingQR] = useState<boolean>(false);
+  const [tenantIdInput, setTenantIdInput] = useState(() => getTenantApiSession()?.tenantId || '');
+  const [apiTokenInput, setApiTokenInput] = useState(() => getTenantApiSession()?.apiToken || '');
+  const [activeTenantSession, setActiveTenantSession] = useState<TenantApiSession | null>(null);
+  const [isValidatingTenant, setIsValidatingTenant] = useState(false);
 
   const onPairSuccessRef = useRef(onPairSuccess);
   const onCloseRef = useRef(onClose);
@@ -55,19 +64,59 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
   }, [onPairSuccess, onClose]);
 
   useEffect(() => {
-    if (isOpen && !isConnected) {
+    if (isOpen) {
       handledSuccessRef.current = false;
+      setActiveTenantSession(null);
+      setTab('qr');
+      setQrDataUrl(null);
+      setPairingCode(null);
+      setConnectionState('disconnected');
+      setPairingError(null);
+      const savedSession = getTenantApiSession();
+      setTenantIdInput(savedSession?.tenantId || '');
+      setApiTokenInput(savedSession?.apiToken || '');
     }
-  }, [isOpen, isConnected]);
+  }, [isOpen]);
 
-  // Close modal cleanly if parent status poll detects connection first
-  useEffect(() => {
-    if (isOpen && isConnected && !handledSuccessRef.current) {
-      handledSuccessRef.current = true;
-      onPairSuccessRef.current();
-      onCloseRef.current();
+  const handleSelectTenantSession = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const session = {
+      tenantId: tenantIdInput.trim(),
+      apiToken: apiTokenInput.trim(),
+    };
+    if (!session.tenantId || !session.apiToken) {
+      setPairingError('Enter both the tenant ID and its matching API token.');
+      return;
     }
-  }, [isOpen, isConnected]);
+
+    setIsValidatingTenant(true);
+    setPairingError(null);
+    try {
+      const { ok, status, data } = await safeFetchJson<{
+        ownerId?: string;
+        error?: string;
+      }>('/api/v1/status', undefined, session);
+      if (!ok || !data) {
+        setPairingError(data?.error || `Could not validate tenant credentials (HTTP ${status}).`);
+        return;
+      }
+      if (data.ownerId && data.ownerId !== session.tenantId) {
+        setPairingError('The tenant ID does not match the owner of this API token.');
+        return;
+      }
+
+      setTenantApiSession(session);
+      setQrDataUrl(null);
+      setPairingCode(null);
+      setConnectionState('connecting');
+      setActiveTenantSession(session);
+      await onSessionChange();
+    } catch (error) {
+      setPairingError(error instanceof Error ? error.message : 'Could not select this tenant session.');
+    } finally {
+      setIsValidatingTenant(false);
+    }
+  };
 
   const applyQRStatus = useCallback((data: QRConnectionStatus | null) => {
     if (!data) return;
@@ -88,17 +137,16 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
     if (data.qrDataUrl) {
       setQrDataUrl(data.qrDataUrl);
       setPairingError(null);
-    } else if (data.connectionState === 'reconnecting') {
+    } else {
       setQrDataUrl(null);
     }
 
-    if (data.pairingCode) {
-      setPairingCode(data.pairingCode);
-    }
+    setPairingCode(data.pairingCode || null);
     setPairingError(data.error || null);
   }, []);
 
   const fetchQR = useCallback(async (forceRefresh = false): Promise<void> => {
+    if (!activeTenantSession) return;
     try {
       if (forceRefresh) setIsRefreshingQR(true);
       const url = forceRefresh ? '/api/auth/qr?refresh=true' : '/api/auth/qr';
@@ -114,32 +162,81 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
     } finally {
       if (forceRefresh) setIsRefreshingQR(false);
     }
-  }, [applyQRStatus]);
+  }, [activeTenantSession, applyQRStatus]);
 
   useEffect(() => {
-    if (!isOpen || isConnected) return;
+    if (!isOpen || !activeTenantSession) return;
 
-    const stream = new EventSource(resolveApiUrl('/api/auth/qr/stream'));
-    stream.onmessage = (event) => {
+    const controller = new AbortController();
+    const readStatusStream = async () => {
       try {
-        applyQRStatus(JSON.parse(event.data) as QRConnectionStatus);
-      } catch {
-        setPairingError('Received an invalid QR status from the server.');
+        const response = await apiFetch('/api/auth/qr/stream', {
+          signal: controller.signal,
+        }, activeTenantSession);
+        if (!response.ok) {
+          const responseText = await response.text();
+          let message = `Live QR stream failed (HTTP ${response.status}).`;
+          try {
+            const responseData = JSON.parse(responseText);
+            if (responseData.error) message = responseData.error;
+          } catch {
+            if (responseText) message = responseText;
+          }
+          setPairingError(message);
+          return;
+        }
+
+        if (!response.body) {
+          throw new Error('The server did not provide a QR status stream.');
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        while (!controller.signal.aborted) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+
+          let separator = /\r?\n\r?\n/.exec(buffer);
+          while (separator) {
+            const frame = buffer.slice(0, separator.index);
+            buffer = buffer.slice(separator.index + separator[0].length);
+            const data = frame
+              .split(/\r?\n/)
+              .filter((line) => line.startsWith('data:'))
+              .map((line) => line.slice(5).trim())
+              .join('\n');
+            if (data) {
+              applyQRStatus(JSON.parse(data) as QRConnectionStatus);
+            }
+            separator = /\r?\n\r?\n/.exec(buffer);
+          }
+        }
+
+        if (!controller.signal.aborted) {
+          setPairingError('The live QR status stream ended. Close and reopen the dialog to retry.');
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setPairingError(error instanceof Error ? error.message : 'Could not read QR status updates.');
+        }
       }
     };
-    stream.onerror = () => {
-      stream.close();
-      setPairingError('Live QR updates disconnected. Close and reopen this dialog to try again.');
-    };
+    void readStatusStream();
 
     return () => {
-      stream.close();
+      controller.abort();
     };
-  }, [isOpen, isConnected, applyQRStatus]);
+  }, [isOpen, activeTenantSession, applyQRStatus]);
 
   // Request Real 8-digit WhatsApp Pairing Code
   const handleRequestPairingCode = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!activeTenantSession) {
+      setPairingError('Select a tenant session before requesting a pairing code.');
+      return;
+    }
     if (!phoneNumberInput.trim()) return;
 
     setIsRequestingCode(true);
@@ -178,7 +275,7 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
-      <div className="relative w-full max-w-xl bg-white rounded-3xl shadow-2xl border border-gray-100 overflow-hidden flex flex-col">
+      <div className="relative w-full max-w-xl max-h-[calc(100vh-2rem)] bg-white rounded-3xl shadow-2xl border border-gray-100 overflow-y-auto flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 bg-[#008069] text-white">
           <div className="flex items-center gap-2.5">
@@ -199,10 +296,75 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
           </button>
         </div>
 
+        <form
+          onSubmit={handleSelectTenantSession}
+          className="grid grid-cols-1 sm:grid-cols-[1fr_1.4fr_auto] items-end gap-3 px-6 py-4 border-b border-gray-200 bg-emerald-50/60"
+        >
+          <label className="block">
+            <span className="text-[11px] font-semibold text-gray-700">Tenant ID</span>
+            <input
+              type="text"
+              value={tenantIdInput}
+              disabled={isValidatingTenant}
+              onChange={(event) => {
+                setTenantIdInput(event.target.value);
+                setActiveTenantSession(null);
+                setQrDataUrl(null);
+                setPairingCode(null);
+                setConnectionState('disconnected');
+                setPairingError(null);
+              }}
+              autoComplete="username"
+              placeholder="Your tenant / owner ID"
+              className="mt-1 w-full min-w-0 px-3 py-2 border border-gray-300 rounded-lg text-xs text-gray-900 focus:outline-hidden focus:ring-2 focus:ring-[#008069]/30 focus:border-[#008069]"
+            />
+          </label>
+          <label className="block">
+            <span className="text-[11px] font-semibold text-gray-700">Matching API token</span>
+            <input
+              type="password"
+              value={apiTokenInput}
+              disabled={isValidatingTenant}
+              onChange={(event) => {
+                setApiTokenInput(event.target.value);
+                setActiveTenantSession(null);
+                setQrDataUrl(null);
+                setPairingCode(null);
+                setConnectionState('disconnected');
+                setPairingError(null);
+              }}
+              autoComplete="current-password"
+              placeholder="Paste the API token for this tenant"
+              className="mt-1 w-full min-w-0 px-3 py-2 border border-gray-300 rounded-lg text-xs text-gray-900 focus:outline-hidden focus:ring-2 focus:ring-[#008069]/30 focus:border-[#008069]"
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={isValidatingTenant || !tenantIdInput.trim() || !apiTokenInput.trim()}
+            className="px-3 py-2 bg-[#008069] hover:bg-[#00705c] disabled:bg-gray-300 text-white text-xs font-semibold rounded-lg whitespace-nowrap transition-colors"
+          >
+            {isValidatingTenant ? 'Validating...' : 'Use Tenant'}
+          </button>
+          <p className="sm:col-span-3 text-[11px] text-gray-600">
+            Each API token selects only its owner's WhatsApp session. The tenant ID must match that token.
+            {activeTenantSession && (
+              <span className="ml-1 font-semibold text-emerald-800">
+                Active tenant: {activeTenantSession.tenantId}
+              </span>
+            )}
+          </p>
+          {pairingError && (
+            <div role="alert" className="sm:col-span-3 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-700">
+              {pairingError}
+            </div>
+          )}
+        </form>
+
         {/* Tab Switch */}
         <div className="flex border-b border-gray-200 bg-gray-50/80 px-6 pt-3 gap-4 text-xs font-semibold">
           <button
             type="button"
+            disabled={!activeTenantSession}
             onClick={() => {
               setTab('qr');
               setPairingError(null);
@@ -211,13 +373,14 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
               tab === 'qr'
                 ? 'border-[#008069] text-[#008069]'
                 : 'border-transparent text-gray-500 hover:text-gray-800'
-            }`}
+            } disabled:opacity-40 disabled:cursor-not-allowed`}
           >
             <QrCode className="w-4 h-4" />
             <span>Scan QR Code (Camera)</span>
           </button>
           <button
             type="button"
+            disabled={!activeTenantSession}
             onClick={() => {
               setTab('code');
               setPairingError(null);
@@ -226,7 +389,7 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
               tab === 'code'
                 ? 'border-[#008069] text-[#008069]'
                 : 'border-transparent text-gray-500 hover:text-gray-800'
-            }`}
+            } disabled:opacity-40 disabled:cursor-not-allowed`}
           >
             <Phone className="w-4 h-4" />
             <span>Link with Phone Number</span>
@@ -235,7 +398,11 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
 
         {/* Tab Content */}
         <div className="p-6">
-          {tab === 'qr' ? (
+          {!activeTenantSession ? (
+            <div className="py-8 text-center text-sm text-gray-600">
+              Enter the tenant ID and its matching API token above to load that tenant's WhatsApp session.
+            </div>
+          ) : tab === 'qr' ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
               {/* Instructions */}
               <div className="space-y-3.5">
@@ -324,7 +491,7 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
                   <button
                     type="button"
                     onClick={() => fetchQR(true)}
-                    disabled={isRefreshingQR}
+                    disabled={isRefreshingQR || !activeTenantSession}
                     className="text-[#008069] hover:underline font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
                   >
                     <RefreshCw className={`w-3 h-3 ${isRefreshingQR ? 'animate-spin' : ''}`} />
@@ -332,11 +499,6 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
                   </button>
                 </div>
               </div>
-              {pairingError && (
-                <div role="alert" className="md:col-span-2 mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
-                  {pairingError}
-                </div>
-              )}
             </div>
           ) : (
             /* Phone Number Pairing Code Tab */
@@ -380,7 +542,7 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
               <div className="pt-1">
                 <button
                   type="submit"
-                  disabled={isRequestingCode || !phoneNumberInput.trim()}
+                  disabled={!activeTenantSession || isRequestingCode || !phoneNumberInput.trim()}
                   className="w-full px-4 py-2.5 bg-[#008069] hover:bg-[#00705c] disabled:bg-gray-300 text-white text-xs font-semibold rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
                 >
                   {isRequestingCode ? (
@@ -396,13 +558,6 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
                   )}
                 </button>
               </div>
-
-              {pairingError && (
-                <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{pairingError}</span>
-                </div>
-              )}
 
               {pairingCode && (
                 <div className="p-4 bg-emerald-50 border border-emerald-300 rounded-2xl text-center space-y-3">

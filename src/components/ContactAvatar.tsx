@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Users, User } from 'lucide-react';
-import { resolveApiUrl } from '../utils/api';
+import { apiFetch, getTenantApiSession } from '../utils/api';
 
 interface ContactAvatarProps {
   jid?: string;
@@ -57,20 +57,55 @@ export const ContactAvatar: React.FC<ContactAvatarProps> = ({
   onlineStatus,
 }) => {
   const [imgError, setImgError] = useState(false);
+  const [imageSrc, setImageSrc] = useState('');
+  const tenantSession = getTenantApiSession();
 
   // Resolve real avatar source: explicit server-cached URL or live backend proxy endpoint
-  const resolvedSrc =
+  const avatarSource =
     avatarUrl && !avatarUrl.includes('images.unsplash.com')
-      ? avatarUrl.startsWith('/api/')
-        ? resolveApiUrl(avatarUrl)
-        : avatarUrl
+      ? avatarUrl
       : jid && isConnected && !jid.startsWith('chat_')
-      ? resolveApiUrl(`/api/avatar/${encodeURIComponent(jid)}`)
+      ? `/api/avatar/${encodeURIComponent(jid)}`
       : '';
 
   useEffect(() => {
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    const controller = new AbortController();
     setImgError(false);
-  }, [resolvedSrc]);
+    setImageSrc('');
+
+    if (!avatarSource) return;
+    if (!avatarSource.startsWith('/api/')) {
+      setImageSrc(avatarSource);
+      return;
+    }
+
+    const loadAvatar = async () => {
+      try {
+        const response = await apiFetch(avatarSource, { signal: controller.signal });
+        if (!response.ok) {
+          throw new Error(`Avatar request failed with HTTP ${response.status}.`);
+        }
+        const imageBlob = await response.blob();
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(imageBlob);
+        setImageSrc(objectUrl);
+      } catch (error) {
+        if (!cancelled) {
+          console.error('Could not load contact avatar:', error);
+          setImgError(true);
+        }
+      }
+    };
+    void loadAvatar();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [avatarSource, tenantSession?.tenantId, tenantSession?.apiToken]);
 
   const sizeClasses =
     size === 'sm'
@@ -85,9 +120,9 @@ export const ContactAvatar: React.FC<ContactAvatarProps> = ({
 
   return (
     <div className="relative shrink-0 select-none">
-      {resolvedSrc && !imgError ? (
+      {imageSrc && !imgError ? (
         <img
-          src={resolvedSrc}
+          src={imageSrc}
           alt={name || phoneNumber || 'WhatsApp Contact'}
           referrerPolicy="no-referrer"
           loading="lazy"
