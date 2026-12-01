@@ -19,6 +19,7 @@ import { Conversation } from '../types/whatsapp';
 interface ApiTokenInfo {
   id: string;
   name: string;
+  ownerId: string;
   createdAt: number;
   lastUsedAt: number | null;
 }
@@ -47,6 +48,7 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
   const [tokenName, setTokenName] = useState('');
   const [revealedToken, setRevealedToken] = useState('');
   const [testerToken, setTesterToken] = useState('');
+  const [testerTenantId, setTesterTenantId] = useState('');
   const [tokenError, setTokenError] = useState('');
   const [isLoadingTokens, setIsLoadingTokens] = useState(true);
   const [isCreatingToken, setIsCreatingToken] = useState(false);
@@ -104,6 +106,7 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
     setTokens((current) => [data.tokenInfo!, ...current]);
     setRevealedToken(data.token);
     setTesterToken(data.token);
+    setTesterTenantId(data.tokenInfo.ownerId);
     setTokenName('');
   };
 
@@ -181,6 +184,7 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${testerToken.trim()}`,
+          ...(testerTenantId.trim() ? { 'X-Tenant-ID': testerTenantId.trim() } : {}),
         },
         body: JSON.stringify(payload),
       });
@@ -217,6 +221,7 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
 
   const apiExample = `curl -X POST "${resolveApiUrl('/api/v1/messages/send')}" \\
   -H "Authorization: Bearer YOUR_API_TOKEN" \\
+  -H "X-Tenant-ID: YOUR_TENANT_ID" \\
   -H "Content-Type: application/json" \\
   -d '{
     "to": "919876543210",
@@ -244,6 +249,7 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
           <div className="mt-5 flex flex-wrap gap-2 text-xs">
             <span className="rounded-full bg-white/10 px-3 py-1.5">POST /api/v1/messages/send</span>
             <span className="rounded-full bg-white/10 px-3 py-1.5">Authorization: Bearer token</span>
+            <span className="rounded-full bg-white/10 px-3 py-1.5">X-Tenant-ID: ownerId</span>
             <span className="rounded-full bg-white/10 px-3 py-1.5">Text · media · location · contact</span>
           </div>
         </section>
@@ -295,6 +301,8 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
                     {copied ? 'Copied' : 'Copy'}
                   </button>
                 </div>
+                <p className="mt-3 text-xs font-semibold text-amber-900">Tenant ID</p>
+                <input readOnly value={testerTenantId} className={`${inputClass} mt-1 font-mono text-xs`} />
               </div>
             )}
 
@@ -312,6 +320,7 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
                         Created {new Date(token.createdAt).toLocaleString()}
                         {token.lastUsedAt ? ` · Used ${new Date(token.lastUsedAt).toLocaleString()}` : ' · Not used'}
                       </p>
+                      <p className="mt-1 break-all font-mono text-[11px] text-slate-400">Tenant ID: {token.ownerId}</p>
                     </div>
                     <button
                       type="button"
@@ -347,6 +356,17 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
                   value={testerToken}
                   onChange={(event) => setTesterToken(event.target.value)}
                   placeholder="Paste or create an API token"
+                  className={`${inputClass} font-mono`}
+                />
+              </div>
+
+              <div>
+                <label htmlFor="api-test-tenant" className="mb-1.5 block text-xs font-semibold text-slate-700">Tenant ID</label>
+                <input
+                  id="api-test-tenant"
+                  value={testerTenantId}
+                  onChange={(event) => setTesterTenantId(event.target.value)}
+                  placeholder="Tenant ID returned when creating the token"
                   className={`${inputClass} font-mono`}
                 />
               </div>
@@ -477,7 +497,7 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
             <div>
               <p className="text-sm font-semibold text-slate-800">POST /api/v1/messages/send</p>
               <p className="mt-1 text-sm leading-6 text-slate-500">
-                Include <code className="rounded bg-slate-100 px-1 py-0.5 text-xs">Authorization: Bearer YOUR_API_TOKEN</code>.
+                Include the bearer token and its matching tenant ID (the token&apos;s <code className="rounded bg-slate-100 px-1 py-0.5 text-xs">ownerId</code>).
                 The recipient can be an international phone number (digits with country code) or a WhatsApp JID.
               </p>
               <div className="mt-3 flex flex-wrap gap-2">

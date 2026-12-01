@@ -102,9 +102,21 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
   useEffect(() => {
     if (!isOpen || isConnected) return;
 
-    fetchQR(false);
-    const interval = setInterval(() => fetchQR(false), 2500);
-    return () => clearInterval(interval);
+    let timer: number | null = null;
+    let stopped = false;
+
+    const poll = async () => {
+      await fetchQR(false);
+      if (!stopped && !handledSuccessRef.current) {
+        timer = window.setTimeout(poll, 2500);
+      }
+    };
+
+    void poll();
+    return () => {
+      stopped = true;
+      if (timer !== null) window.clearTimeout(timer);
+    };
   }, [isOpen, isConnected, fetchQR]);
 
   // Request Real 8-digit WhatsApp Pairing Code

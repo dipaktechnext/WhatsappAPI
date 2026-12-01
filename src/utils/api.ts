@@ -29,7 +29,14 @@ export async function safeFetchJson<T = any>(
   options?: RequestInit
 ): Promise<{ ok: boolean; status: number; data: T | null; isHtmlFallback?: boolean }> {
   try {
-    const res = await fetch(resolveApiUrl(url), options);
+    const res = await fetch(resolveApiUrl(url), {
+      ...options,
+      cache: options?.cache ?? 'no-store',
+    });
+    if (res.status === 304) {
+      return { ok: true, status: 304, data: null };
+    }
+
     const contentType = res.headers.get('content-type') || '';
 
     if (!contentType.includes('application/json')) {

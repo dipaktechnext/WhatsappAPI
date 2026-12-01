@@ -23,18 +23,21 @@ View your app in AI Studio: https://ai.studio/apps/7b641fb5-c3d0-4cf2-84cd-93cef
 
 Open **API Access** in the app on the server computer to create and revoke API tokens and test requests. Tokens are shown only once and stored as SHA-256 hashes in `data/api_tokens.json`. Token management is restricted to local-machine requests. Each newly created token is assigned a stable `ownerId`; the owner has an isolated WhatsApp connection, credentials, and data store. Create another token for the same owner by passing its `ownerId` to the local token-creation endpoint.
 
-Use the token to link and manage that owner's WhatsApp session. The versioned endpoints below require `Authorization: Bearer <token>`:
+Use the token to link and manage that owner's WhatsApp session. The `ownerId` returned when creating a token is the tenant ID. Send it as `X-Tenant-ID` alongside `Authorization: Bearer <token>`; the server verifies that the tenant ID matches the token owner. Older clients may omit the tenant header because the bearer token still determines the owner.
 
 ```bash
 # Get the owner's session status and QR code (poll while pairing)
 curl http://localhost:3000/api/v1/status \
-  -H "Authorization: Bearer YOUR_API_TOKEN"
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-ID: YOUR_TENANT_ID"
 curl http://localhost:3000/api/v1/auth/qr \
-  -H "Authorization: Bearer YOUR_API_TOKEN"
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-ID: YOUR_TENANT_ID"
 
 # Request a pairing code instead of scanning a QR code
 curl -X POST http://localhost:3000/api/v1/auth/pairing-code \
   -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-ID: YOUR_TENANT_ID" \
   -H "Content-Type: application/json" \
   -d '{"phoneNumber":"919876543210"}'
 ```
@@ -48,6 +51,7 @@ Send a message with `POST /api/v1/messages/send` and an `Authorization: Bearer <
 ```bash
 curl -X POST http://localhost:3000/api/v1/messages/send \
   -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-ID: YOUR_TENANT_ID" \
   -H "Content-Type: application/json" \
   -d '{"to":"919876543210","messageType":"text","content":"Hello from the API"}'
 ```

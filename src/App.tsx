@@ -17,6 +17,7 @@ export default function App() {
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [isSyncingManual, setIsSyncingManual] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<'chats' | 'api'>('chats');
+  const isConnected = Boolean(account?.isConnected);
 
   // Modal states
   const [isQRModalOpen, setIsQRModalOpen] = useState(false);
@@ -54,13 +55,35 @@ export default function App() {
     refreshAppData();
   }, [refreshAppData]);
 
-  // Poll live synchronized chats, profile pictures, phone numbers, and messages
+  // Poll only while chats are visible and connected, without overlapping requests.
   useEffect(() => {
-    const interval = setInterval(() => {
-      refreshAppData();
-    }, 3000);
-    return () => clearInterval(interval);
-  }, [refreshAppData]);
+    if (!isConnected || activeTab !== 'chats') return;
+
+    let timer: number | null = null;
+    let stopped = false;
+    let isRequestInFlight = false;
+
+    const poll = async () => {
+      if (stopped) return;
+      if (document.visibilityState === 'visible' && !isRequestInFlight) {
+        isRequestInFlight = true;
+        try {
+          await refreshAppData();
+        } finally {
+          isRequestInFlight = false;
+        }
+      }
+      if (!stopped) {
+        timer = window.setTimeout(poll, 5000);
+      }
+    };
+
+    timer = window.setTimeout(poll, 5000);
+    return () => {
+      stopped = true;
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [refreshAppData, isConnected, activeTab]);
 
   const handleToggleGlobalAI = async () => {
     const updated = !aiConfig.enabled;
@@ -120,7 +143,6 @@ export default function App() {
     conversations.find(
       (c) => c.id === activeChatId || c.pnJid === activeChatId || c.lidJid === activeChatId
     ) || null;
-  const isConnected = Boolean(account?.isConnected);
 
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-slate-50 font-sans">
