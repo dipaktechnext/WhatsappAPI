@@ -13,7 +13,7 @@ import {
   UserRound,
   Video,
 } from 'lucide-react';
-import { safeFetchJson, resolveApiUrl } from '../utils/api';
+import { getTenantApiSession, safeFetchJson, resolveApiUrl } from '../utils/api';
 import { Conversation } from '../types/whatsapp';
 
 interface ApiTokenInfo {
@@ -46,8 +46,6 @@ interface ApiAccessPageProps {
 export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) => {
   const [tokens, setTokens] = useState<ApiTokenInfo[]>([]);
   const [tokenName, setTokenName] = useState('');
-  const [tenantIdInput, setTenantIdInput] = useState('');
-  const [apiTokenInput, setApiTokenInput] = useState('');
   const [revealedToken, setRevealedToken] = useState('');
   const [testerToken, setTesterToken] = useState('');
   const [testerTenantId, setTesterTenantId] = useState('');
@@ -69,30 +67,13 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
   const [testResult, setTestResult] = useState('');
   const [testStatus, setTestStatus] = useState<number | null>(null);
   const [isSendingTest, setIsSendingTest] = useState(false);
-  const isCustomTokenValid =
-    apiTokenInput.toLowerCase() !== tenantIdInput.trim().toLowerCase() &&
-    (/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(apiTokenInput) ||
-      /^wsh_[0-9a-f]{64}$/i.test(apiTokenInput) ||
-      (apiTokenInput.length >= 30 &&
-        apiTokenInput.length <= 256 &&
-        /^[A-Za-z0-9_-]+$/.test(apiTokenInput) &&
-        new Set(apiTokenInput).size >= 20));
-  const normalizedTenantId = tenantIdInput.trim();
-  const tenantIdError = normalizedTenantId
-    ? !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(normalizedTenantId)
-      ? 'Use 1-64 letters, numbers, dots, underscores, or hyphens.'
-      : normalizedTenantId.toLowerCase() === 'local'
-      ? '"local" is reserved.'
-      : tokens.some((token) => token.ownerId === normalizedTenantId)
-      ? 'This tenant ID is already in use.'
-      : ''
-    : '';
+  const activeTenantSession = getTenantApiSession();
 
   useEffect(() => {
     const loadTokens = async () => {
       setIsLoadingTokens(true);
       const { ok, status, data } = await safeFetchJson<{ tokens?: ApiTokenInfo[]; error?: string }>(
-        '/api/api-tokens'
+        '/api/v1/api-tokens'
       );
       if (ok && Array.isArray(data?.tokens)) {
         setTokens(data.tokens);
@@ -108,20 +89,24 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
   const createToken = async (event: React.FormEvent) => {
     event.preventDefault();
     setTokenError('');
+    const tenantSession = getTenantApiSession();
+    if (!tenantSession) {
+      setTokenError('Connect a tenant session before creating an API token.');
+      return;
+    }
+
     setIsCreatingToken(true);
     const { ok, data } = await safeFetchJson<{
       token?: string;
       tokenInfo?: ApiTokenInfo;
       error?: string;
-    }>('/api/tenant/register', {
+    }>('/api/v1/api-tokens', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         name: tokenName,
-        tenantId: tenantIdInput.trim(),
-        apiToken: apiTokenInput,
       }),
-    });
+    }, tenantSession);
     setIsCreatingToken(false);
     if (!ok || !data?.token || !data.tokenInfo) {
       setTokenError(data?.error || 'Could not create API token.');
@@ -132,23 +117,12 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
     setTesterToken(data.token);
     setTesterTenantId(data.tokenInfo.ownerId);
     setTokenName('');
-    setTenantIdInput('');
-    setApiTokenInput('');
-  };
-
-  const generateApiToken = () => {
-    const bytes = crypto.getRandomValues(new Uint8Array(48));
-    let binary = '';
-    bytes.forEach((byte) => {
-      binary += String.fromCharCode(byte);
-    });
-    setApiTokenInput(btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, ''));
   };
 
   const revokeToken = async (tokenId: string) => {
     setTokenError('');
     const { ok, data } = await safeFetchJson<{ error?: string }>(
-      `/api/api-tokens/${encodeURIComponent(tokenId)}`,
+      `/api/v1/api-tokens/${encodeURIComponent(tokenId)}`,
       { method: 'DELETE' }
     );
     if (!ok) {
@@ -295,7 +269,9 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
               <KeyRound className="h-5 w-5 text-emerald-700" />
               <h2 className="text-lg font-bold text-slate-900">API tokens</h2>
             </div>
-            <p className="mt-1 text-sm text-slate-500">Create a key for each tenant session. Revoke a key any time.</p>
+            <p className="mt-1 text-sm text-slate-500">
+              Create separate bearer tokens for integrations under the active tenant. Revoke each token independently.
+            </p>
 
             <form onSubmit={createToken} className="mt-5 flex flex-col gap-2">
               <input
@@ -308,47 +284,20 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
                 aria-label="Token name"
               />
               <input
-                value={tenantIdInput}
-                onChange={(event) => setTenantIdInput(event.target.value)}
-                required
-                maxLength={64}
-                pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,63}"
-                placeholder="Tenant ID, e.g. customer-123"
+                value={activeTenantSession?.tenantId || ''}
+                readOnly
                 className={inputClass}
-                aria-label="Tenant ID"
+                aria-label="Active tenant ID"
               />
               <p className="text-xs leading-5 text-slate-500">
-                Choose a unique ID using letters, numbers, dots, underscores, or hyphens. The ID "local" is reserved.
+                Every token created here uses this same tenant ID and WhatsApp session.
               </p>
-              {tenantIdError && (
-                <p role="alert" className="text-xs text-red-700">{tenantIdError}</p>
-              )}
-              <div className="flex gap-2">
-                <input
-                  type="password"
-                  value={apiTokenInput}
-                  onChange={(event) => setApiTokenInput(event.target.value)}
-                  required
-                  maxLength={256}
-                  placeholder="Custom API token (UUIDv4 or 30+ characters)"
-                  className={`${inputClass} min-w-0 font-mono`}
-                  aria-label="Custom API token"
-                />
-                <button
-                  type="button"
-                  onClick={generateApiToken}
-                  className="shrink-0 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  title="Generate a strong random token"
-                >
-                  Generate
-                </button>
-              </div>
               <p className="text-xs leading-5 text-slate-500">
-                Use a UUIDv4, an existing wsh_ token, or 30+ URL-safe characters with 20 or more distinct characters. The token must differ from the tenant ID; it is stored only as a hash.
+                A new bearer token is generated automatically and shown once after creation.
               </p>
               <button
                 type="submit"
-                disabled={!tokenName.trim() || !normalizedTenantId || Boolean(tenantIdError) || !isCustomTokenValid || isCreatingToken}
+                disabled={!activeTenantSession || !tokenName.trim() || isCreatingToken}
                 className="rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {isCreatingToken ? 'Creating…' : 'Create token'}
@@ -411,8 +360,7 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
               )}
             </div>
             <p className="mt-3 rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-500">
-              For safety, token creation, listing, and revocation are limited to requests from this computer.
-              Keep your token private and send it only over HTTPS.
+              Keep bearer tokens private and send them only over HTTPS. Revoking one token does not affect the others.
             </p>
           </section>
 
