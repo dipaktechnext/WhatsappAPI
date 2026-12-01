@@ -92,15 +92,42 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
     setIsValidatingTenant(true);
     setPairingError(null);
     try {
-      const { ok, status, data } = await safeFetchJson<{
+      let validation = await safeFetchJson<{
         ownerId?: string;
         error?: string;
       }>('/api/v1/status', undefined, session);
-      if (!ok || !data) {
-        setPairingError(data?.error || `Could not validate tenant credentials (HTTP ${status}).`);
+
+      if (!validation.ok && validation.status === 401 && validation.data?.error === 'Invalid or revoked API token.') {
+        const registration = await safeFetchJson<{ error?: string }>(
+          '/api/tenant/register',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              tenantId: session.tenantId,
+              apiToken: session.apiToken,
+            }),
+          },
+          session
+        );
+        if (!registration.ok) {
+          setPairingError(registration.data?.error || `Could not register this tenant (HTTP ${registration.status}).`);
+          return;
+        }
+
+        validation = await safeFetchJson<{
+          ownerId?: string;
+          error?: string;
+        }>('/api/v1/status', undefined, session);
+      }
+
+      if (!validation.ok || !validation.data) {
+        setPairingError(
+          validation.data?.error || `Could not validate tenant credentials (HTTP ${validation.status}).`
+        );
         return;
       }
-      if (data.ownerId && data.ownerId !== session.tenantId) {
+      if (validation.data.ownerId && validation.data.ownerId !== session.tenantId) {
         setPairingError('The tenant ID does not match the owner of this API token.');
         return;
       }
@@ -346,7 +373,7 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
             {isValidatingTenant ? 'Validating...' : 'Use Tenant'}
           </button>
           <p className="sm:col-span-3 text-[11px] text-gray-600">
-            Each API token selects only its owner's WhatsApp session. The tenant ID must match that token.
+            First use registers this unique tenant ID and API token. Use a 64+ character URL-safe token (or an existing wsh_ token); registered IDs cannot be reused.
             {activeTenantSession && (
               <span className="ml-1 font-semibold text-emerald-800">
                 Active tenant: {activeTenantSession.tenantId}

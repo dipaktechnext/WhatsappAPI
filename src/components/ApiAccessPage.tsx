@@ -73,7 +73,7 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
     apiTokenInput.length >= 64 &&
     apiTokenInput.length <= 256 &&
     /^[A-Za-z0-9_-]+$/.test(apiTokenInput) &&
-    new Set(apiTokenInput).size >= 20;
+    (/^wsh_[0-9a-f]{64}$/i.test(apiTokenInput) || new Set(apiTokenInput).size >= 20);
   const normalizedTenantId = tenantIdInput.trim();
   const tenantIdError = normalizedTenantId
     ? !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(normalizedTenantId)
@@ -110,13 +110,13 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
       token?: string;
       tokenInfo?: ApiTokenInfo;
       error?: string;
-    }>('/api/api-tokens', {
+    }>('/api/tenant/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         name: tokenName,
-        ownerId: tenantIdInput.trim(),
-        token: apiTokenInput,
+        tenantId: tenantIdInput.trim(),
+        apiToken: apiTokenInput,
       }),
     });
     setIsCreatingToken(false);
@@ -343,7 +343,7 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
                 </button>
               </div>
               <p className="text-xs leading-5 text-slate-500">
-                Use at least 64 characters with 20 or more distinct characters. Generate a random token for best security; it is stored only as a hash.
+                Use at least 64 URL-safe characters with 20 or more distinct characters, or use an existing wsh_ token. Generate a random token for best security; it is stored only as a hash.
               </p>
               <button
                 type="submit"
