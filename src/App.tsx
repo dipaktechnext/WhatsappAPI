@@ -25,6 +25,7 @@ export default function App() {
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isAISettingsModalOpen, setIsAISettingsModalOpen] = useState(false);
   const loadedTenantSessionRef = useRef<string | null>(null);
+  const initialLoadPromiseRef = useRef<Promise<void> | null>(null);
 
   const refreshAppData = useCallback(async () => {
     const sessionAtStart = getTenantApiSession();
@@ -81,7 +82,33 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    refreshAppData();
+    let cancelled = false;
+    if (!initialLoadPromiseRef.current) {
+      initialLoadPromiseRef.current = (async () => {
+        const navigation = window.performance.getEntriesByType('navigation')[0] as
+          | PerformanceNavigationTiming
+          | undefined;
+        const tenantSession = getTenantApiSession();
+        if (tenantSession && navigation?.type === 'reload') {
+          const cleanup = await safeFetchJson<{ error?: string }>('/api/auth/cleanup-pending', {
+            method: 'POST',
+          }, tenantSession);
+          if (!cleanup.ok && cleanup.status !== 401) {
+            console.error(
+              'Could not clear the pending WhatsApp session after page reload:',
+              cleanup.data?.error || `HTTP ${cleanup.status}`
+            );
+          }
+        }
+      })();
+    }
+
+    initialLoadPromiseRef.current.then(() => {
+      if (!cancelled) return refreshAppData();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [refreshAppData]);
 
   useEffect(() => {
