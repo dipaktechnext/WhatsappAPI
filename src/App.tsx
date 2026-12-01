@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Header } from './components/Header';
 import { ChatSidebar } from './components/ChatSidebar';
 import { ChatWindow } from './components/ChatWindow';
@@ -17,18 +17,38 @@ export default function App() {
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [isSyncingManual, setIsSyncingManual] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<'chats' | 'api'>('chats');
-  const isConnected = Boolean(account?.isConnected);
+  const [hasTenantSession, setHasTenantSession] = useState(() => Boolean(getTenantApiSession()));
+  const isConnected = Boolean(hasTenantSession && account?.isConnected);
 
   // Modal states
   const [isQRModalOpen, setIsQRModalOpen] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isAISettingsModalOpen, setIsAISettingsModalOpen] = useState(false);
+  const loadedTenantSessionRef = useRef<string | null>(null);
 
   const refreshAppData = useCallback(async () => {
     const sessionAtStart = getTenantApiSession();
+    if (!sessionAtStart) {
+      loadedTenantSessionRef.current = null;
+      setHasTenantSession(false);
+      setAccount(null);
+      setAiConfig(INITIAL_AI_CONFIG);
+      setConversations([]);
+      setActiveChatId(null);
+      return;
+    }
+    const sessionKey = JSON.stringify([sessionAtStart.tenantId, sessionAtStart.apiToken]);
+    if (loadedTenantSessionRef.current !== sessionKey) {
+      loadedTenantSessionRef.current = sessionKey;
+      setAccount(null);
+      setAiConfig(INITIAL_AI_CONFIG);
+      setConversations([]);
+      setActiveChatId(null);
+    }
+
     const [statusResult, convResult] = await Promise.all([
-      safeFetchJson('/api/status', undefined, sessionAtStart || undefined),
-      safeFetchJson('/api/conversations', undefined, sessionAtStart || undefined),
+      safeFetchJson('/api/status', undefined, sessionAtStart),
+      safeFetchJson('/api/conversations', undefined, sessionAtStart),
     ]);
     const sessionAtEnd = getTenantApiSession();
     if (
@@ -37,6 +57,7 @@ export default function App() {
     ) {
       return;
     }
+    setHasTenantSession(Boolean(sessionAtEnd));
 
     const statusData = statusResult.data;
     const convData = convResult.data;
@@ -62,6 +83,10 @@ export default function App() {
   useEffect(() => {
     refreshAppData();
   }, [refreshAppData]);
+
+  useEffect(() => {
+    setIsQRModalOpen(!isConnected);
+  }, [isConnected]);
 
   // Poll only while chats are visible and connected, without overlapping requests.
   useEffect(() => {
@@ -154,68 +179,83 @@ export default function App() {
 
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-slate-50 font-sans">
-      <Header
-        account={account}
-        aiConfig={aiConfig}
-        isSyncingManual={isSyncingManual}
-        onOpenQR={() => setIsQRModalOpen(true)}
-        onTriggerSync={handleTriggerSync}
-        onOpenExport={() => setIsExportModalOpen(true)}
-        onOpenAISettings={() => setIsAISettingsModalOpen(true)}
-        onToggleAIAutoReply={handleToggleGlobalAI}
-        onDisconnect={handleDisconnect}
-        activeTab={activeTab}
-        onOpenChats={() => setActiveTab('chats')}
-        onOpenApi={() => setActiveTab('api')}
-      />
-
-      {activeTab === 'api' ? (
-        <ApiAccessPage conversations={conversations} />
-      ) : (
-        <div className="flex-1 flex overflow-hidden">
-          <ChatSidebar
-            conversations={conversations}
-            activeChatId={activeConversation?.id || activeChatId}
-            isConnected={isConnected}
-            globalAutoReplyEnabled={aiConfig.enabled}
-            autoReplyToAllChats={aiConfig.autoReplyToAllChats}
-            onSelectChat={(id) => setActiveChatId(id)}
+      {isConnected ? (
+        <>
+          <Header
+            account={account}
+            aiConfig={aiConfig}
+            isSyncingManual={isSyncingManual}
             onOpenQR={() => setIsQRModalOpen(true)}
+            onTriggerSync={handleTriggerSync}
             onOpenExport={() => setIsExportModalOpen(true)}
+            onOpenAISettings={() => setIsAISettingsModalOpen(true)}
+            onToggleAIAutoReply={handleToggleGlobalAI}
+            onDisconnect={handleDisconnect}
+            activeTab={activeTab}
+            onOpenChats={() => setActiveTab('chats')}
+            onOpenApi={() => setActiveTab('api')}
           />
 
-          <ChatWindow
-            conversation={activeConversation}
-            isConnected={isConnected}
-            globalAutoReplyEnabled={aiConfig.enabled}
-            autoReplyToAllChats={aiConfig.autoReplyToAllChats}
-            onOpenQR={() => setIsQRModalOpen(true)}
-            onOpenExportModal={() => setIsExportModalOpen(true)}
-            onOpenKeywordSettings={() => setIsAISettingsModalOpen(true)}
-            onToggleChatAI={handleToggleChatAI}
+          {activeTab === 'api' ? (
+            <ApiAccessPage conversations={conversations} />
+          ) : (
+            <div className="flex-1 flex overflow-hidden">
+              <ChatSidebar
+                conversations={conversations}
+                activeChatId={activeConversation?.id || activeChatId}
+                isConnected={isConnected}
+                globalAutoReplyEnabled={aiConfig.enabled}
+                autoReplyToAllChats={aiConfig.autoReplyToAllChats}
+                onSelectChat={(id) => setActiveChatId(id)}
+                onOpenQR={() => setIsQRModalOpen(true)}
+                onOpenExport={() => setIsExportModalOpen(true)}
+              />
+
+              <ChatWindow
+                conversation={activeConversation}
+                isConnected={isConnected}
+                globalAutoReplyEnabled={aiConfig.enabled}
+                autoReplyToAllChats={aiConfig.autoReplyToAllChats}
+                onOpenQR={() => setIsQRModalOpen(true)}
+                onOpenExportModal={() => setIsExportModalOpen(true)}
+                onOpenKeywordSettings={() => setIsAISettingsModalOpen(true)}
+                onToggleChatAI={handleToggleChatAI}
+              />
+            </div>
+          )}
+
+          <ChatExportModal
+            isOpen={isExportModalOpen}
+            onClose={() => setIsExportModalOpen(false)}
+            conversations={conversations}
+            onImportComplete={refreshAppData}
           />
+
+          <AISettingsModal
+            isOpen={isAISettingsModalOpen}
+            onClose={() => setIsAISettingsModalOpen(false)}
+            config={aiConfig}
+            onUpdateConfig={handleUpdateAIConfig}
+          />
+        </>
+      ) : (
+        <div className="flex-1 flex items-center justify-center p-6 text-center">
+          <div className="max-w-md">
+            <h1 className="text-xl font-bold text-slate-900">Connect a WhatsApp session to continue</h1>
+            <p className="mt-2 text-sm text-slate-600">
+              Enter a tenant ID and its API token to connect. Chats, API access, and other pages remain unavailable until the session is connected.
+            </p>
+          </div>
         </div>
       )}
 
       <QRConnectionModal
-        isOpen={isQRModalOpen}
-        onClose={() => setIsQRModalOpen(false)}
+        isOpen={!isConnected || isQRModalOpen}
+        onClose={() => {
+          if (isConnected) setIsQRModalOpen(false);
+        }}
         onSessionChange={refreshAppData}
         onPairSuccess={refreshAppData}
-      />
-
-      <ChatExportModal
-        isOpen={isExportModalOpen}
-        onClose={() => setIsExportModalOpen(false)}
-        conversations={conversations}
-        onImportComplete={refreshAppData}
-      />
-
-      <AISettingsModal
-        isOpen={isAISettingsModalOpen}
-        onClose={() => setIsAISettingsModalOpen(false)}
-        config={aiConfig}
-        onUpdateConfig={handleUpdateAIConfig}
       />
     </div>
   );

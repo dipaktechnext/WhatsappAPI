@@ -46,6 +46,8 @@ interface ApiAccessPageProps {
 export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) => {
   const [tokens, setTokens] = useState<ApiTokenInfo[]>([]);
   const [tokenName, setTokenName] = useState('');
+  const [tenantIdInput, setTenantIdInput] = useState('');
+  const [apiTokenInput, setApiTokenInput] = useState('');
   const [revealedToken, setRevealedToken] = useState('');
   const [testerToken, setTesterToken] = useState('');
   const [testerTenantId, setTesterTenantId] = useState('');
@@ -67,6 +69,21 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
   const [testResult, setTestResult] = useState('');
   const [testStatus, setTestStatus] = useState<number | null>(null);
   const [isSendingTest, setIsSendingTest] = useState(false);
+  const isCustomTokenValid =
+    apiTokenInput.length >= 64 &&
+    apiTokenInput.length <= 256 &&
+    /^[A-Za-z0-9_-]+$/.test(apiTokenInput) &&
+    new Set(apiTokenInput).size >= 20;
+  const normalizedTenantId = tenantIdInput.trim();
+  const tenantIdError = normalizedTenantId
+    ? !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(normalizedTenantId)
+      ? 'Use 1-64 letters, numbers, dots, underscores, or hyphens.'
+      : normalizedTenantId.toLowerCase() === 'local'
+      ? '"local" is reserved.'
+      : tokens.some((token) => token.ownerId === normalizedTenantId)
+      ? 'This tenant ID is already in use.'
+      : ''
+    : '';
 
   useEffect(() => {
     const loadTokens = async () => {
@@ -96,7 +113,11 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
     }>('/api/api-tokens', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: tokenName }),
+      body: JSON.stringify({
+        name: tokenName,
+        ownerId: tenantIdInput.trim(),
+        token: apiTokenInput,
+      }),
     });
     setIsCreatingToken(false);
     if (!ok || !data?.token || !data.tokenInfo) {
@@ -108,6 +129,17 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
     setTesterToken(data.token);
     setTesterTenantId(data.tokenInfo.ownerId);
     setTokenName('');
+    setTenantIdInput('');
+    setApiTokenInput('');
+  };
+
+  const generateApiToken = () => {
+    const bytes = crypto.getRandomValues(new Uint8Array(48));
+    let binary = '';
+    bytes.forEach((byte) => {
+      binary += String.fromCharCode(byte);
+    });
+    setApiTokenInput(btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, ''));
   };
 
   const revokeToken = async (tokenId: string) => {
@@ -260,21 +292,63 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
               <KeyRound className="h-5 w-5 text-emerald-700" />
               <h2 className="text-lg font-bold text-slate-900">API tokens</h2>
             </div>
-            <p className="mt-1 text-sm text-slate-500">Create separate keys for your integrations. Revoke a key any time.</p>
+            <p className="mt-1 text-sm text-slate-500">Create a key for each tenant session. Revoke a key any time.</p>
 
-            <form onSubmit={createToken} className="mt-5 flex flex-col gap-2 sm:flex-row">
+            <form onSubmit={createToken} className="mt-5 flex flex-col gap-2">
               <input
                 value={tokenName}
                 onChange={(event) => setTokenName(event.target.value)}
+                required
                 maxLength={80}
                 placeholder="Token name, e.g. Website integration"
                 className={inputClass}
                 aria-label="Token name"
               />
+              <input
+                value={tenantIdInput}
+                onChange={(event) => setTenantIdInput(event.target.value)}
+                required
+                maxLength={64}
+                pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,63}"
+                placeholder="Tenant ID, e.g. customer-123"
+                className={inputClass}
+                aria-label="Tenant ID"
+              />
+              <p className="text-xs leading-5 text-slate-500">
+                Choose a unique ID using letters, numbers, dots, underscores, or hyphens. The ID "local" is reserved.
+              </p>
+              {tenantIdError && (
+                <p role="alert" className="text-xs text-red-700">{tenantIdError}</p>
+              )}
+              <div className="flex gap-2">
+                <input
+                  type="password"
+                  value={apiTokenInput}
+                  onChange={(event) => setApiTokenInput(event.target.value)}
+                  required
+                  minLength={64}
+                  maxLength={256}
+                  pattern="[A-Za-z0-9_-]{64,256}"
+                  placeholder="Custom API token (64+ characters)"
+                  className={`${inputClass} min-w-0 font-mono`}
+                  aria-label="Custom API token"
+                />
+                <button
+                  type="button"
+                  onClick={generateApiToken}
+                  className="shrink-0 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  title="Generate a strong random token"
+                >
+                  Generate
+                </button>
+              </div>
+              <p className="text-xs leading-5 text-slate-500">
+                Use at least 64 characters with 20 or more distinct characters. Generate a random token for best security; it is stored only as a hash.
+              </p>
               <button
                 type="submit"
-                disabled={!tokenName.trim() || isCreatingToken}
-                className="shrink-0 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={!tokenName.trim() || !normalizedTenantId || Boolean(tenantIdError) || !isCustomTokenValid || isCreatingToken}
+                className="rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {isCreatingToken ? 'Creating…' : 'Create token'}
               </button>
