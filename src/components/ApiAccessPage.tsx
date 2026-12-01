@@ -73,7 +73,7 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
     apiTokenInput.toLowerCase() !== tenantIdInput.trim().toLowerCase() &&
     (/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(apiTokenInput) ||
       /^wsh_[0-9a-f]{64}$/i.test(apiTokenInput) ||
-      (apiTokenInput.length >= 64 &&
+      (apiTokenInput.length >= 30 &&
         apiTokenInput.length <= 256 &&
         /^[A-Za-z0-9_-]+$/.test(apiTokenInput) &&
         new Set(apiTokenInput).size >= 20));
@@ -330,7 +330,7 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
                   onChange={(event) => setApiTokenInput(event.target.value)}
                   required
                   maxLength={256}
-                  placeholder="Custom API token (UUIDv4 or 64+ characters)"
+                  placeholder="Custom API token (UUIDv4 or 30+ characters)"
                   className={`${inputClass} min-w-0 font-mono`}
                   aria-label="Custom API token"
                 />
@@ -344,7 +344,7 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
                 </button>
               </div>
               <p className="text-xs leading-5 text-slate-500">
-                Use a UUIDv4, an existing wsh_ token, or 64+ URL-safe characters with 20 or more distinct characters. The token must differ from the tenant ID; it is stored only as a hash.
+                Use a UUIDv4, an existing wsh_ token, or 30+ URL-safe characters with 20 or more distinct characters. The token must differ from the tenant ID; it is stored only as a hash.
               </p>
               <button
                 type="submit"

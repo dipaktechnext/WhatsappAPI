@@ -373,7 +373,7 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
             {isValidatingTenant ? 'Validating...' : 'Use Tenant'}
           </button>
           <p className="sm:col-span-3 text-[11px] text-gray-600">
-            First use registers this unique tenant ID and API token. Use a UUIDv4, an existing wsh_ token, or a 64+ character URL-safe token; it must differ from the tenant ID.
+            First use registers this unique tenant ID and API token. Use a UUIDv4, an existing wsh_ token, or 30+ URL-safe characters with at least 20 distinct characters; it must differ from the tenant ID.
             {activeTenantSession && (
               <span className="ml-1 font-semibold text-emerald-800">
                 Active tenant: {activeTenantSession.tenantId}
