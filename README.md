@@ -26,11 +26,16 @@ Open **API Access** in the app on the server computer to create and revoke API t
 Use the token to link and manage that owner's WhatsApp session. The `ownerId` returned when creating a token is the tenant ID. Send it as `X-Tenant-ID` alongside `Authorization: Bearer <token>`; the server verifies that the tenant ID matches the token owner. Older clients may omit the tenant header because the bearer token still determines the owner.
 
 ```bash
-# Get the owner's session status and QR code (poll while pairing)
+# Get the owner's current session status and QR code
 curl http://localhost:3000/api/v1/status \
   -H "Authorization: Bearer YOUR_API_TOKEN" \
   -H "X-Tenant-ID: YOUR_TENANT_ID"
 curl http://localhost:3000/api/v1/auth/qr \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-ID: YOUR_TENANT_ID"
+
+# Stream live QR and connection updates while pairing (Server-Sent Events)
+curl -N http://localhost:3000/api/v1/auth/qr/stream \
   -H "Authorization: Bearer YOUR_API_TOKEN" \
   -H "X-Tenant-ID: YOUR_TENANT_ID"
 

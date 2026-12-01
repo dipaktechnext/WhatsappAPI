@@ -11,7 +11,15 @@ import {
   Check,
   AlertCircle,
 } from 'lucide-react';
-import { safeFetchJson } from '../utils/api';
+import { resolveApiUrl, safeFetchJson } from '../utils/api';
+
+interface QRConnectionStatus {
+  isConnected: boolean;
+  connectionState?: string;
+  qrDataUrl?: string | null;
+  pairingCode?: string | null;
+  error?: string | null;
+}
 
 interface QRConnectionModalProps {
   isOpen: boolean;
@@ -61,68 +69,73 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
     }
   }, [isOpen, isConnected]);
 
-  // Poll live QR & connection status from server
-  const fetchQR = useCallback(async (forceRefresh = false): Promise<number> => {
+  const applyQRStatus = useCallback((data: QRConnectionStatus | null) => {
+    if (!data) return;
+
+    if (data.isConnected) {
+      if (!handledSuccessRef.current) {
+        handledSuccessRef.current = true;
+        onPairSuccessRef.current();
+        onCloseRef.current();
+      }
+      return;
+    }
+
+    if (data.connectionState) {
+      setConnectionState(data.connectionState);
+    }
+
+    if (data.qrDataUrl) {
+      setQrDataUrl(data.qrDataUrl);
+      setPairingError(null);
+    } else if (data.connectionState === 'reconnecting') {
+      setQrDataUrl(null);
+    }
+
+    if (data.pairingCode) {
+      setPairingCode(data.pairingCode);
+    }
+    setPairingError(data.error || null);
+  }, []);
+
+  const fetchQR = useCallback(async (forceRefresh = false): Promise<void> => {
     try {
       if (forceRefresh) setIsRefreshingQR(true);
       const url = forceRefresh ? '/api/auth/qr?refresh=true' : '/api/auth/qr';
-      const { data } = await safeFetchJson(url);
-
-      if (!data) return 10000;
-
-      if (data.isConnected) {
-        if (!handledSuccessRef.current) {
-          handledSuccessRef.current = true;
-          onPairSuccessRef.current();
-          onCloseRef.current();
+      const { data } = await safeFetchJson<QRConnectionStatus>(url);
+      if (!data) {
+        if (forceRefresh) {
+          setPairingError('Unable to refresh the QR code. Check your connection and try again.');
         }
-        return 0;
+        return;
       }
 
-      if (data.connectionState) {
-        setConnectionState(data.connectionState);
-      }
-
-      if (data.qrDataUrl) {
-        setQrDataUrl(data.qrDataUrl);
-        setPairingError(null);
-      } else if (data.connectionState === 'reconnecting') {
-        setQrDataUrl(null);
-      } else if (forceRefresh) {
-        setQrDataUrl(null);
-      }
-
-      if (data.pairingCode) {
-        setPairingCode(data.pairingCode);
-      }
-      setPairingError(data.error || null);
-
-      const retryAfterSeconds = Number(data.retryAfterSeconds);
-      return Math.max(3000, Math.min(20000, retryAfterSeconds > 0 ? retryAfterSeconds * 1000 : 5000));
+      applyQRStatus(data);
     } finally {
       if (forceRefresh) setIsRefreshingQR(false);
     }
-  }, []);
+  }, [applyQRStatus]);
 
   useEffect(() => {
     if (!isOpen || isConnected) return;
 
-    let timer: number | null = null;
-    let stopped = false;
-
-    const poll = async () => {
-      const delay = await fetchQR(false);
-      if (!stopped && !handledSuccessRef.current && delay > 0) {
-        timer = window.setTimeout(poll, delay);
+    const stream = new EventSource(resolveApiUrl('/api/auth/qr/stream'));
+    stream.onmessage = (event) => {
+      try {
+        applyQRStatus(JSON.parse(event.data) as QRConnectionStatus);
+      } catch {
+        setPairingError('Received an invalid QR status from the server.');
       }
     };
-
-    void poll();
-    return () => {
-      stopped = true;
-      if (timer !== null) window.clearTimeout(timer);
+    stream.onerror = () => {
+      stream.close();
+      setPairingError('Live QR updates disconnected. Close and reopen this dialog to try again.');
     };
-  }, [isOpen, isConnected, fetchQR]);
+
+    return () => {
+      stream.close();
+    };
+  }, [isOpen, isConnected, applyQRStatus]);
 
   // Request Real 8-digit WhatsApp Pairing Code
   const handleRequestPairingCode = async (e: React.FormEvent) => {
