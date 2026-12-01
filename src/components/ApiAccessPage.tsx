@@ -70,10 +70,13 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
   const [testStatus, setTestStatus] = useState<number | null>(null);
   const [isSendingTest, setIsSendingTest] = useState(false);
   const isCustomTokenValid =
-    apiTokenInput.length >= 64 &&
-    apiTokenInput.length <= 256 &&
-    /^[A-Za-z0-9_-]+$/.test(apiTokenInput) &&
-    (/^wsh_[0-9a-f]{64}$/i.test(apiTokenInput) || new Set(apiTokenInput).size >= 20);
+    apiTokenInput.toLowerCase() !== tenantIdInput.trim().toLowerCase() &&
+    (/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(apiTokenInput) ||
+      /^wsh_[0-9a-f]{64}$/i.test(apiTokenInput) ||
+      (apiTokenInput.length >= 64 &&
+        apiTokenInput.length <= 256 &&
+        /^[A-Za-z0-9_-]+$/.test(apiTokenInput) &&
+        new Set(apiTokenInput).size >= 20));
   const normalizedTenantId = tenantIdInput.trim();
   const tenantIdError = normalizedTenantId
     ? !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(normalizedTenantId)
@@ -326,10 +329,8 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
                   value={apiTokenInput}
                   onChange={(event) => setApiTokenInput(event.target.value)}
                   required
-                  minLength={64}
                   maxLength={256}
-                  pattern="[A-Za-z0-9_-]{64,256}"
-                  placeholder="Custom API token (64+ characters)"
+                  placeholder="Custom API token (UUIDv4 or 64+ characters)"
                   className={`${inputClass} min-w-0 font-mono`}
                   aria-label="Custom API token"
                 />
@@ -343,7 +344,7 @@ export const ApiAccessPage: React.FC<ApiAccessPageProps> = ({ conversations }) =
                 </button>
               </div>
               <p className="text-xs leading-5 text-slate-500">
-                Use at least 64 URL-safe characters with 20 or more distinct characters, or use an existing wsh_ token. Generate a random token for best security; it is stored only as a hash.
+                Use a UUIDv4, an existing wsh_ token, or 64+ URL-safe characters with 20 or more distinct characters. The token must differ from the tenant ID; it is stored only as a hash.
               </p>
               <button
                 type="submit"
