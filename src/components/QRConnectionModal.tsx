@@ -62,13 +62,13 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
   }, [isOpen, isConnected]);
 
   // Poll live QR & connection status from server
-  const fetchQR = useCallback(async (forceRefresh = false) => {
+  const fetchQR = useCallback(async (forceRefresh = false): Promise<number> => {
     try {
       if (forceRefresh) setIsRefreshingQR(true);
       const url = forceRefresh ? '/api/auth/qr?refresh=true' : '/api/auth/qr';
       const { data } = await safeFetchJson(url);
 
-      if (!data) return;
+      if (!data) return 10000;
 
       if (data.isConnected) {
         if (!handledSuccessRef.current) {
@@ -76,17 +76,18 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
           onPairSuccessRef.current();
           onCloseRef.current();
         }
-        return;
+        return 0;
       }
 
       if (data.connectionState) {
         setConnectionState(data.connectionState);
       }
 
-      if (data.connectionState === 'reconnecting') {
-        setQrDataUrl(null);
-      } else if (data.qrDataUrl) {
+      if (data.qrDataUrl) {
         setQrDataUrl(data.qrDataUrl);
+        setPairingError(null);
+      } else if (data.connectionState === 'reconnecting') {
+        setQrDataUrl(null);
       } else if (forceRefresh) {
         setQrDataUrl(null);
       }
@@ -94,6 +95,10 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
       if (data.pairingCode) {
         setPairingCode(data.pairingCode);
       }
+      setPairingError(data.error || null);
+
+      const retryAfterSeconds = Number(data.retryAfterSeconds);
+      return Math.max(3000, Math.min(20000, retryAfterSeconds > 0 ? retryAfterSeconds * 1000 : 5000));
     } finally {
       if (forceRefresh) setIsRefreshingQR(false);
     }
@@ -106,9 +111,9 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
     let stopped = false;
 
     const poll = async () => {
-      await fetchQR(false);
-      if (!stopped && !handledSuccessRef.current) {
-        timer = window.setTimeout(poll, 2500);
+      const delay = await fetchQR(false);
+      if (!stopped && !handledSuccessRef.current && delay > 0) {
+        timer = window.setTimeout(poll, delay);
       }
     };
 
@@ -274,7 +279,13 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
               {/* QR Code Container (Clean QR with NO center logo overlay) */}
               <div className="flex flex-col items-center justify-center p-4 bg-gray-50 rounded-2xl border border-gray-200">
                 <div className="p-2.5 bg-white rounded-2xl shadow-md border border-gray-200">
-                  {connectionState === 'reconnecting' ? (
+                  {qrDataUrl ? (
+                    <img
+                      src={qrDataUrl}
+                      alt="WhatsApp Web QR Code"
+                      className="w-[220px] h-[220px] object-contain block"
+                    />
+                  ) : connectionState === 'reconnecting' ? (
                     <div className="w-[220px] h-[220px] flex flex-col items-center justify-center text-[#008069] gap-2.5 px-4 text-center">
                       <RefreshCw className="w-8 h-8 animate-spin" />
                       <span className="text-xs font-semibold">Completing handshake...</span>
@@ -282,12 +293,6 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
                         Synchronizing your WhatsApp session
                       </span>
                     </div>
-                  ) : qrDataUrl ? (
-                    <img
-                      src={qrDataUrl}
-                      alt="WhatsApp Web QR Code"
-                      className="w-[220px] h-[220px] object-contain block"
-                    />
                   ) : (
                     <div className="w-[220px] h-[220px] flex flex-col items-center justify-center text-gray-400 gap-2 px-4 text-center">
                       <RefreshCw className="w-8 h-8 animate-spin text-[#008069]" />
@@ -314,6 +319,11 @@ export const QRConnectionModal: React.FC<QRConnectionModalProps> = ({
                   </button>
                 </div>
               </div>
+              {pairingError && (
+                <div role="alert" className="md:col-span-2 mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+                  {pairingError}
+                </div>
+              )}
             </div>
           ) : (
             /* Phone Number Pairing Code Tab */
